@@ -1,0 +1,497 @@
+import { useState, useEffect, useRef } from "react";
+
+const DECAY_INTERVAL = 30000;
+const MAX_STAT = 100;
+
+const GROWTH_STAGES = {
+  egg:   { label: "蛋",   minAge: 0,  maxAge: 2,        icon: "🥚" },
+  baby:  { label: "幼年", minAge: 2,  maxAge: 10,       icon: "🐣" },
+  child: { label: "少年", minAge: 10, maxAge: 30,       icon: "🐥" },
+  adult: { label: "成年", minAge: 30, maxAge: Infinity, icon: "🐦" },
+};
+
+function getStage(age) {
+  if (age < 2)  return "egg";
+  if (age < 10) return "baby";
+  if (age < 30) return "child";
+  return "adult";
+}
+
+function getPetMood(stats) {
+  if (stats.health <= 0)   return "dead";
+  if (stats.health < 30)   return "sick";
+  if (stats.hunger < 20)   return "hungry";
+  if (stats.energy < 20)   return "sleepy";
+  if (stats.happiness > 65 && stats.hunger > 50) return "happy";
+  return "neutral";
+}
+
+const PET_STATE_LABELS = {
+  happy:   "開心 ✨",
+  hungry:  "飢餓 🍔",
+  sleepy:  "想睡 💤",
+  sick:    "生病 🤒",
+  dead:    "已離開 💀",
+  neutral: "普通 😐",
+};
+
+// ── SVG Faces ──────────────────────────────────────────────────────────────
+function PetFace({ mood, stage }) {
+  if (stage === "egg") {
+    return (
+      <svg viewBox="0 0 120 130" width="120" height="130">
+        <ellipse cx="60" cy="68" rx="44" ry="54" fill="#FFF9E6" stroke="#5D3A1A" strokeWidth="3"
+          style={{ filter: "drop-shadow(2px 3px 0 #5D3A1A)" }} />
+        {mood === "dead" ? (
+          <>
+            <line x1="44" y1="58" x2="56" y2="70" stroke="#888" strokeWidth="2.5" strokeLinecap="round"/>
+            <line x1="56" y1="58" x2="44" y2="70" stroke="#888" strokeWidth="2.5" strokeLinecap="round"/>
+            <line x1="64" y1="58" x2="76" y2="70" stroke="#888" strokeWidth="2.5" strokeLinecap="round"/>
+            <line x1="76" y1="58" x2="64" y2="70" stroke="#888" strokeWidth="2.5" strokeLinecap="round"/>
+          </>
+        ) : (
+          <>
+            <ellipse cx="48" cy="64" rx="5" ry="6" fill="#5D3A1A"/>
+            <ellipse cx="72" cy="64" rx="5" ry="6" fill="#5D3A1A"/>
+            <ellipse cx="50" cy="62" rx="2" ry="2" fill="white"/>
+            <ellipse cx="74" cy="62" rx="2" ry="2" fill="white"/>
+            <path d="M48 80 Q60 88 72 80" stroke="#5D3A1A" strokeWidth="2.5" fill="none" strokeLinecap="round"/>
+            <path d="M60 18 L56 28 L63 34 L58 44" stroke="#C4956A" strokeWidth="2" fill="none" strokeLinecap="round"/>
+          </>
+        )}
+      </svg>
+    );
+  }
+
+  const skinColor = stage === "baby" ? "#FFE0A3" : stage === "child" ? "#FFD080" : "#FFC55A";
+  const sz = stage === "baby" ? 100 : stage === "child" ? 110 : 120;
+
+  const variants = {
+    happy: (
+      <svg viewBox="0 0 120 120" width={sz} height={sz}>
+        <circle cx="60" cy="60" r="50" fill={skinColor} stroke="#5D3A1A" strokeWidth="3" style={{ filter:"drop-shadow(2px 3px 0 #5D3A1A)" }}/>
+        <ellipse cx="38" cy="72" rx="12" ry="8" fill="#FFB3B3" opacity="0.6"/>
+        <ellipse cx="82" cy="72" rx="12" ry="8" fill="#FFB3B3" opacity="0.6"/>
+        <path d="M38 48 Q44 42 50 48" stroke="#5D3A1A" strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <path d="M70 48 Q76 42 82 48" stroke="#5D3A1A" strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <path d="M42 75 Q60 92 78 75" stroke="#5D3A1A" strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <text x="90" y="30" fontSize="14">✨</text><text x="8" y="32" fontSize="12">⭐</text>
+      </svg>
+    ),
+    neutral: (
+      <svg viewBox="0 0 120 120" width={sz} height={sz}>
+        <circle cx="60" cy="60" r="50" fill={skinColor} stroke="#5D3A1A" strokeWidth="3" style={{ filter:"drop-shadow(2px 3px 0 #5D3A1A)" }}/>
+        <ellipse cx="44" cy="50" rx="7" ry="8" fill="#5D3A1A"/>
+        <ellipse cx="76" cy="50" rx="7" ry="8" fill="#5D3A1A"/>
+        <ellipse cx="46" cy="48" rx="2.5" ry="2.5" fill="white"/>
+        <ellipse cx="78" cy="48" rx="2.5" ry="2.5" fill="white"/>
+        <line x1="44" y1="78" x2="76" y2="78" stroke="#5D3A1A" strokeWidth="3" strokeLinecap="round"/>
+      </svg>
+    ),
+    hungry: (
+      <svg viewBox="0 0 120 120" width={sz} height={sz}>
+        <circle cx="60" cy="60" r="50" fill={skinColor} stroke="#5D3A1A" strokeWidth="3" style={{ filter:"drop-shadow(2px 3px 0 #5D3A1A)" }}/>
+        <ellipse cx="44" cy="50" rx="8" ry="9" fill="#5D3A1A"/>
+        <ellipse cx="76" cy="50" rx="8" ry="9" fill="#5D3A1A"/>
+        <ellipse cx="46" cy="48" rx="3" ry="3" fill="white"/>
+        <ellipse cx="78" cy="48" rx="3" ry="3" fill="white"/>
+        <path d="M36 38 Q44 44 52 40" stroke="#5D3A1A" strokeWidth="2.5" fill="none" strokeLinecap="round"/>
+        <path d="M68 40 Q76 44 84 38" stroke="#5D3A1A" strokeWidth="2.5" fill="none" strokeLinecap="round"/>
+        <path d="M44 78 Q52 72 60 78 Q68 84 76 78" stroke="#5D3A1A" strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <text x="88" y="28" fontSize="16">🍔</text>
+      </svg>
+    ),
+    sleepy: (
+      <svg viewBox="0 0 120 120" width={sz} height={sz}>
+        <circle cx="60" cy="62" r="50" fill="#C5B8E8" stroke="#5D3A1A" strokeWidth="3" style={{ filter:"drop-shadow(2px 3px 0 #5D3A1A)" }}/>
+        <path d="M35 52 Q44 46 53 52 Q44 58 35 52Z" fill="#5D3A1A"/>
+        <path d="M67 52 Q76 46 85 52 Q76 58 67 52Z" fill="#5D3A1A"/>
+        <path d="M48 78 Q60 74 72 78" stroke="#5D3A1A" strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <text x="80" y="30" fontSize="13" fill="#8B7BB8" fontWeight="bold">z</text>
+        <text x="90" y="20" fontSize="16" fill="#8B7BB8" fontWeight="bold">Z</text>
+        <text x="100" y="10" fontSize="19" fill="#8B7BB8" fontWeight="bold">Z</text>
+      </svg>
+    ),
+    sick: (
+      <svg viewBox="0 0 120 120" width={sz} height={sz}>
+        <circle cx="60" cy="60" r="50" fill="#B8E6B8" stroke="#5D3A1A" strokeWidth="3" style={{ filter:"drop-shadow(2px 3px 0 #5D3A1A)" }}/>
+        <line x1="37" y1="43" x2="51" y2="57" stroke="#5D3A1A" strokeWidth="3" strokeLinecap="round"/>
+        <line x1="51" y1="43" x2="37" y2="57" stroke="#5D3A1A" strokeWidth="3" strokeLinecap="round"/>
+        <line x1="69" y1="43" x2="83" y2="57" stroke="#5D3A1A" strokeWidth="3" strokeLinecap="round"/>
+        <line x1="83" y1="43" x2="69" y2="57" stroke="#5D3A1A" strokeWidth="3" strokeLinecap="round"/>
+        <path d="M42 80 Q50 88 60 80 Q70 72 78 80" stroke="#5D3A1A" strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <text x="88" y="28" fontSize="16">🤒</text>
+      </svg>
+    ),
+    dead: (
+      <svg viewBox="0 0 120 120" width={sz} height={sz}>
+        <circle cx="60" cy="60" r="50" fill="#D0D0D0" stroke="#888" strokeWidth="3" style={{ filter:"drop-shadow(2px 3px 0 #888)" }}/>
+        <line x1="35" y1="40" x2="53" y2="58" stroke="#888" strokeWidth="3.5" strokeLinecap="round"/>
+        <line x1="53" y1="40" x2="35" y2="58" stroke="#888" strokeWidth="3.5" strokeLinecap="round"/>
+        <line x1="67" y1="40" x2="85" y2="58" stroke="#888" strokeWidth="3.5" strokeLinecap="round"/>
+        <line x1="85" y1="40" x2="67" y2="58" stroke="#888" strokeWidth="3.5" strokeLinecap="round"/>
+        <path d="M42 80 Q60 68 78 80" stroke="#888" strokeWidth="3" fill="none" strokeLinecap="round"/>
+        <text x="48" y="18" fontSize="18">💀</text>
+      </svg>
+    ),
+  };
+
+  return variants[mood] || variants.neutral;
+}
+
+function StatBar({ label, value, color, icon }) {
+  return (
+    <div style={{ marginBottom: "9px" }}>
+      <div style={{ display:"flex", justifyContent:"space-between", marginBottom:"3px", fontSize:"13px", fontFamily:"'Caveat',cursive", color:"#5D3A1A" }}>
+        <span>{icon} {label}</span><span>{Math.round(value)}%</span>
+      </div>
+      <div style={{ height:"13px", background:"#F5E6C8", borderRadius:"20px", border:"2px solid #5D3A1A", overflow:"hidden", boxShadow:"2px 2px 0 #5D3A1A" }}>
+        <div style={{ height:"100%", width:`${value}%`, background:color, borderRadius:"20px", transition:"width 0.5s ease" }}/>
+      </div>
+    </div>
+  );
+}
+
+function ChatBubble({ messages, isLoading }) {
+  const endRef = useRef(null);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior:"smooth" }); }, [messages, isLoading]);
+  return (
+    <div style={{ height:"190px", overflowY:"auto", padding:"12px", background:"#FFFDF5", border:"2px solid #5D3A1A", borderRadius:"16px", boxShadow:"3px 3px 0 #5D3A1A", fontFamily:"'Caveat',cursive" }}>
+      {messages.map((msg, i) => (
+        <div key={i} style={{ marginBottom:"10px", display:"flex", flexDirection: msg.role==="user"?"row-reverse":"row", alignItems:"flex-start", gap:"8px" }}>
+          <div style={{ fontSize:"20px", flexShrink:0 }}>{msg.role==="user"?"🧑":"🐾"}</div>
+          <div style={{ maxWidth:"75%", padding:"8px 12px", background: msg.role==="user"?"#FFE4B5":"#E8F5E9", border:"2px solid #5D3A1A", borderRadius:"12px", boxShadow:"2px 2px 0 #5D3A1A", fontSize:"15px", lineHeight:"1.5", color:"#3D2B1F" }}>
+            {msg.content}
+          </div>
+        </div>
+      ))}
+      {isLoading && (
+        <div style={{ display:"flex", alignItems:"center", gap:"8px", marginBottom:"8px" }}>
+          <span style={{ fontSize:"20px" }}>🐾</span>
+          <div style={{ padding:"8px 14px", background:"#E8F5E9", border:"2px solid #5D3A1A", borderRadius:"12px", boxShadow:"2px 2px 0 #5D3A1A", fontSize:"20px", letterSpacing:"4px" }}>
+            <span style={{ animation:"dotPulse 1.2s infinite" }}>●●●</span>
+          </div>
+        </div>
+      )}
+      <div ref={endRef}/>
+    </div>
+  );
+}
+
+// ── Name Entry Screen ──────────────────────────────────────────────────────
+function NameEntry({ onStart }) {
+  const [name, setName] = useState("");
+  return (
+    <div style={{ minHeight:"100vh", background:"linear-gradient(135deg,#FFF8E7,#FFE8CC,#F0E6FF,#E8F5E9)", backgroundSize:"400% 400%", animation:"bgFloat 12s ease infinite", display:"flex", alignItems:"center", justifyContent:"center", padding:"20px" }}>
+      <div style={{ width:"100%", maxWidth:"380px", background:"rgba(255,252,240,0.96)", borderRadius:"28px", border:"3px solid #5D3A1A", boxShadow:"6px 6px 0 #5D3A1A", padding:"36px 28px", textAlign:"center", animation:"fadeIn 0.6s ease" }}>
+        <div style={{ fontSize:"72px", marginBottom:"12px", display:"inline-block", animation:"petFloat 3s ease-in-out infinite" }}>🥚</div>
+        <h1 style={{ fontFamily:"'Caveat',cursive", fontSize:"30px", color:"#5D3A1A", marginBottom:"8px", textShadow:"2px 2px 0 #C4956A" }}>有一顆神秘的蛋！</h1>
+        <p style={{ fontFamily:"'Caveat',cursive", fontSize:"17px", color:"#A0856A", marginBottom:"28px" }}>幫你的寵物取個名字吧 ✨</p>
+        <input
+          value={name} onChange={e => setName(e.target.value)}
+          onKeyDown={e => e.key==="Enter" && name.trim() && onStart(name.trim())}
+          placeholder="輸入名字…" maxLength={8}
+          style={{ width:"100%", padding:"14px 18px", border:"2.5px solid #5D3A1A", borderRadius:"16px", background:"#FFFDF5", fontFamily:"'Caveat',cursive", fontSize:"20px", color:"#3D2B1F", outline:"none", boxShadow:"3px 3px 0 #5D3A1A", marginBottom:"16px", textAlign:"center" }}
+        />
+        <button onClick={() => name.trim() && onStart(name.trim())} disabled={!name.trim()}
+          style={{ width:"100%", padding:"14px", borderRadius:"16px", border:"2.5px solid #5D3A1A", background: name.trim()?"#FFB347":"#E0D0C0", cursor: name.trim()?"pointer":"not-allowed", fontFamily:"'Caveat',cursive", fontSize:"20px", fontWeight:"700", color:"#3D2B1F", boxShadow: name.trim()?"3px 3px 0 #5D3A1A":"none" }}>
+          讓牠誕生！🐣
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Main Game ──────────────────────────────────────────────────────────────
+function Game({ petName, onReset }) {
+  const storageKey = `tama_${petName}`;
+
+  const defaultState = {
+    stats: { hunger:80, happiness:70, energy:90, health:100 },
+    age: 0,
+    lastSaved: Date.now(),
+    born: Date.now(),
+  };
+
+  const [gameState, setGameState]       = useState(null);
+  const [isLoaded, setIsLoaded]         = useState(false);
+  const [messages, setMessages]         = useState([]);
+  const [inputText, setInputText]       = useState("");
+  const [isLoading, setIsLoading]       = useState(false);
+  const [isAnimating, setIsAnimating]   = useState(false);
+  const [showDeath, setShowDeath]       = useState(false);
+  const [actionLog, setActionLog]       = useState("等待主人…");
+
+  // Load from storage
+  useEffect(() => {
+    (async () => {
+      try {
+        const saved = await window.storage.get(storageKey);
+        if (saved) {
+          const data = JSON.parse(saved.value);
+          const elapsed = (Date.now() - data.lastSaved) / 1000 / 60;
+          const decay   = Math.min(elapsed * 2, 60);
+          data.stats.hunger    = Math.max(0, data.stats.hunger    - decay);
+          data.stats.happiness = Math.max(0, data.stats.happiness - decay * 0.6);
+          data.stats.energy    = Math.max(0, data.stats.energy    - decay * 0.8);
+          if (data.stats.hunger < 10) data.stats.health = Math.max(0, data.stats.health - decay * 1.2);
+          data.lastSaved = Date.now();
+          setGameState(data);
+          const mins = Math.round(elapsed);
+          setMessages([{ role:"assistant", content: mins > 1
+            ? `${petName}醒來了～你離開了 ${mins} 分鐘，我有點想你了！${data.stats.hunger < 30 ? "而且我好餓喔... 🍔" : ""}`
+            : `歡迎回來！我是${petName}，很高興見到你！🐾` }]);
+        } else {
+          setGameState(defaultState);
+          setMessages([{ role:"assistant", content:`嗨嗨！我是${petName}！剛從蛋裡出來，好多東西不懂，請多關照！🥚✨` }]);
+        }
+      } catch {
+        setGameState(defaultState);
+        setMessages([{ role:"assistant", content:`嗨嗨！我是${petName}！請多關照！🐾` }]);
+      }
+      setIsLoaded(true);
+    })();
+  }, []);
+
+  // Auto-save whenever state changes
+  useEffect(() => {
+    if (!gameState || !isLoaded) return;
+    const t = setTimeout(async () => {
+      try { await window.storage.set(storageKey, JSON.stringify({ ...gameState, lastSaved:Date.now() })); } catch {}
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [gameState]);
+
+  // Decay + aging
+  useEffect(() => {
+    if (!isLoaded || !gameState) return;
+    if (getPetMood(gameState.stats) === "dead") return;
+    const id = setInterval(() => {
+      setGameState(prev => {
+        if (!prev) return prev;
+        const s = prev.stats;
+        const newStats = {
+          hunger:    Math.max(0, s.hunger - 8),
+          happiness: Math.max(0, s.happiness - 5),
+          energy:    Math.max(0, s.energy - 6),
+          health:    (s.hunger < 10 || s.energy < 10)
+                       ? Math.max(0, s.health - 10)
+                       : Math.min(100, s.health + 1),
+        };
+        return { ...prev, stats:newStats, age:prev.age + 0.5, lastSaved:Date.now() };
+      });
+    }, DECAY_INTERVAL);
+    return () => clearInterval(id);
+  }, [isLoaded, gameState?.stats?.health]);
+
+  // Death trigger
+  useEffect(() => {
+    if (!gameState) return;
+    if (getPetMood(gameState.stats) === "dead" && !showDeath) {
+      setTimeout(() => setShowDeath(true), 1200);
+    }
+  }, [gameState?.stats?.health]);
+
+  const mood  = gameState ? getPetMood(gameState.stats) : "neutral";
+  const stage = gameState ? getStage(gameState.age)     : "egg";
+  const stageInfo = GROWTH_STAGES[stage];
+  const isDead    = mood === "dead";
+  const daysAlive = Math.floor((Date.now() - (gameState?.born || Date.now())) / 86400000);
+
+  const bounce = () => { setIsAnimating(true); setTimeout(()=>setIsAnimating(false), 500); };
+
+  const callClaude = async (userMsg, stats, mood, stage) => {
+    const personality = {
+      egg:   "你是個剛出生的蛋，說話很少，偶爾說幾個字，很懵懂。",
+      baby:  "你是幼年寵物，說話簡短可愛，像個小baby。",
+      child: "你是少年寵物，活潑好奇，喜歡問問題。",
+      adult: "你是成年寵物，說話有個性，偶爾耍酷但其實很愛主人。",
+    };
+    const system = `你是一隻叫「${petName}」的虛擬寵物，用繁體中文說話。${personality[stage]}
+狀態：飢餓${Math.round(stats.hunger)}% 快樂${Math.round(stats.happiness)}% 精力${Math.round(stats.energy)}% 健康${Math.round(stats.health)}% 心情:${PET_STATE_LABELS[mood]}
+根據狀態和成長階段，用第一人稱回應主人，2~3句話，融入當前感受，保持簡短可愛。`;
+    try {
+      const res  = await fetch("https://api.anthropic.com/v1/messages", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ model:"claude-sonnet-4-20250514", max_tokens:1000, system, messages:[{role:"user",content:userMsg}] }),
+      });
+      const data = await res.json();
+      return data.content?.[0]?.text || "（說不出話…）";
+    } catch { return "（網路有點問題…）"; }
+  };
+
+  const doAction = async (action) => {
+    if (!gameState || isDead || isLoading) return;
+    bounce();
+    let changes={}, logMsg="", userMsg="";
+    if (action==="feed")     { changes={hunger:Math.min(100,gameState.stats.hunger+35),happiness:Math.min(100,gameState.stats.happiness+10)}; logMsg="餵食了美味食物！🍱"; userMsg="我餵你吃飯了！"; }
+    if (action==="play")     { changes={happiness:Math.min(100,gameState.stats.happiness+30),energy:Math.max(0,gameState.stats.energy-20),hunger:Math.max(0,gameState.stats.hunger-10)}; logMsg="一起玩耍了！🎮"; userMsg="我們來玩！"; }
+    if (action==="sleep")    { changes={energy:Math.min(100,gameState.stats.energy+40),health:Math.min(100,gameState.stats.health+8)}; logMsg="好好休息 💤"; userMsg="去睡一下吧。"; }
+    if (action==="medicine") { changes={health:Math.min(100,gameState.stats.health+40)}; logMsg="吃了藥，好多了 💊"; userMsg="給你吃藥！"; }
+    const newStats = {...gameState.stats,...changes};
+    setGameState(prev=>({...prev,stats:newStats}));
+    setActionLog(logMsg);
+    setMessages(prev=>[...prev,{role:"user",content:logMsg}]);
+    setIsLoading(true);
+    const reply = await callClaude(userMsg, newStats, getPetMood(newStats), stage);
+    setMessages(prev=>[...prev,{role:"assistant",content:reply}]);
+    setIsLoading(false);
+  };
+
+  const sendMessage = async () => {
+    if (!inputText.trim()||isLoading||isDead||!gameState) return;
+    const text=inputText.trim(); setInputText("");
+    setMessages(prev=>[...prev,{role:"user",content:text}]);
+    bounce(); setIsLoading(true);
+    const reply = await callClaude(text, gameState.stats, mood, stage);
+    setMessages(prev=>[...prev,{role:"assistant",content:reply}]);
+    setIsLoading(false);
+  };
+
+  const handleReset = async () => {
+    try { await window.storage.delete(storageKey); } catch {}
+    onReset();
+  };
+
+  if (!isLoaded) return (
+    <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"#FFF8E7",fontFamily:"'Caveat',cursive",fontSize:"24px",color:"#5D3A1A"}}>
+      正在喚醒 {petName}… 🐣
+    </div>
+  );
+
+  return (
+    <div style={{ minHeight:"100vh", background:"linear-gradient(135deg,#FFF8E7,#FFE8CC,#F0E6FF,#E8F5E9)", backgroundSize:"400% 400%", animation:"bgFloat 12s ease infinite", display:"flex", alignItems:"center", justifyContent:"center", padding:"20px" }}>
+      <div style={{ width:"100%", maxWidth:"430px", background:"rgba(255,252,240,0.96)", borderRadius:"28px", border:"3px solid #5D3A1A", boxShadow:"6px 6px 0 #5D3A1A, 0 20px 60px rgba(93,58,26,.15)", padding:"22px", animation:"fadeIn 0.6s ease" }}>
+
+        {/* Header */}
+        <div style={{ textAlign:"center", marginBottom:"14px" }}>
+          <h1 style={{ fontFamily:"'Caveat',cursive", fontSize:"28px", fontWeight:"700", color:"#5D3A1A", textShadow:"2px 2px 0 #C4956A" }}>🌿 {petName}的小窩 🌿</h1>
+          <div style={{ display:"flex", justifyContent:"center", gap:"8px", flexWrap:"wrap", marginTop:"6px" }}>
+            {[
+              { label:`${stageInfo.icon} ${stageInfo.label}`,          bg:"#FFE4B5" },
+              { label: PET_STATE_LABELS[mood],                          bg: isDead?"#E0E0E0":"#E8F5E9" },
+              { label:`📅 第 ${daysAlive} 天`,                         bg:"#FFF0D0" },
+            ].map((tag,i)=>(
+              <span key={i} style={{ padding:"3px 12px", background:tag.bg, border:"2px solid #5D3A1A", borderRadius:"20px", fontFamily:"'Caveat',cursive", fontSize:"14px", color:"#5D3A1A", boxShadow:"2px 2px 0 #5D3A1A" }}>{tag.label}</span>
+            ))}
+          </div>
+        </div>
+
+        {/* Growth bar */}
+        <div style={{ marginBottom:"12px" }}>
+          <div style={{ display:"flex", justifyContent:"space-between", fontSize:"12px", fontFamily:"'Caveat',cursive", color:"#A0856A", marginBottom:"4px" }}>
+            {Object.entries(GROWTH_STAGES).map(([k,s])=>(
+              <span key={k} style={{ fontWeight: stage===k?"700":"400", color: stage===k?"#5D3A1A":"#C4956A" }}>{s.icon} {s.label}</span>
+            ))}
+          </div>
+          <div style={{ height:"8px", background:"#F5E6C8", borderRadius:"10px", border:"1.5px solid #C4956A", overflow:"hidden" }}>
+            <div style={{ height:"100%", width:`${Math.min(100,(gameState?.age/30)*100)}%`, background:"linear-gradient(90deg,#FFB347,#FF7F50)", borderRadius:"10px", transition:"width 1s ease" }}/>
+          </div>
+        </div>
+
+        {/* Pet display */}
+        <div style={{ display:"flex", justifyContent:"center", alignItems:"center", padding:"18px 0", background: isDead?"rgba(200,200,200,.3)":"rgba(255,235,180,.4)", borderRadius:"20px", border:"2px dashed #C4956A", marginBottom:"14px", minHeight:"150px", position:"relative", overflow:"hidden" }}>
+          {[...Array(6)].map((_,i)=>(
+            <div key={i} style={{ position:"absolute", width:"8px", height:"8px", borderRadius:"50%", background:["#FFB3B3","#B3D9FF","#B3FFB3","#FFE4B3","#E4B3FF","#B3FFF0"][i], top:`${[15,70,85,10,60,40][i]}%`, left:`${[10,85,15,75,5,92][i]}%`, opacity:0.5 }}/>
+          ))}
+          <div style={{ animation: isAnimating?"petBounce .4s ease-in-out": mood==="happy"?"petFloat 3s ease-in-out infinite":"none" }}>
+            <PetFace mood={mood} stage={stage}/>
+          </div>
+        </div>
+
+        {/* Stats */}
+        <div style={{ background:"rgba(255,255,255,.7)", borderRadius:"16px", border:"2px solid #E0C9A0", padding:"13px", marginBottom:"14px" }}>
+          <StatBar label="飢餓"    value={gameState?.stats.hunger    ?? 0} color="linear-gradient(90deg,#FF9A56,#FFB347)" icon="🍖"/>
+          <StatBar label="快樂"    value={gameState?.stats.happiness ?? 0} color="linear-gradient(90deg,#FF6B9D,#FF8FAB)" icon="💖"/>
+          <StatBar label="精力"    value={gameState?.stats.energy    ?? 0} color="linear-gradient(90deg,#56C8FF,#82D8FF)" icon="⚡"/>
+          <StatBar label="健康"    value={gameState?.stats.health    ?? 0} color="linear-gradient(90deg,#56E89A,#82F0B5)" icon="💚"/>
+        </div>
+
+        {/* Action buttons */}
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", gap:"8px", marginBottom:"14px" }}>
+          {[
+            {action:"feed",     icon:"🍱", label:"餵食", color:"#FFD93D"},
+            {action:"play",     icon:"🎮", label:"玩耍", color:"#FF6B9D"},
+            {action:"sleep",    icon:"💤", label:"睡覺", color:"#9B8FFF"},
+            {action:"medicine", icon:"💊", label:"吃藥", color:"#56E89A"},
+          ].map(({action,icon,label,color})=>(
+            <button key={action} onClick={()=>doAction(action)} disabled={isDead||isLoading}
+              style={{ padding:"10px 4px", borderRadius:"14px", border:"2.5px solid #5D3A1A", background: isDead?"#E0E0E0":color, cursor: isDead?"not-allowed":"pointer", fontFamily:"'Caveat',cursive", fontSize:"13px", color:"#3D2B1F", fontWeight:"700", boxShadow: isDead?"none":"3px 3px 0 #5D3A1A", display:"flex", flexDirection:"column", alignItems:"center", gap:"3px" }}
+              onMouseDown={e=>{ if(!isDead){e.currentTarget.style.transform="translateY(2px)";e.currentTarget.style.boxShadow="1px 1px 0 #5D3A1A";} }}
+              onMouseUp={e=>{ e.currentTarget.style.transform="";e.currentTarget.style.boxShadow="3px 3px 0 #5D3A1A"; }}>
+              <span style={{fontSize:"22px"}}>{icon}</span><span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Chat */}
+        <div style={{marginBottom:"10px"}}>
+          <div style={{fontFamily:"'Caveat',cursive",fontSize:"15px",color:"#5D3A1A",marginBottom:"6px"}}>💬 和{petName}說說話</div>
+          <ChatBubble messages={messages} isLoading={isLoading}/>
+        </div>
+
+        <div style={{display:"flex",gap:"8px",marginBottom:"12px"}}>
+          <input value={inputText} onChange={e=>setInputText(e.target.value)}
+            onKeyDown={e=>e.key==="Enter"&&!e.shiftKey&&(e.preventDefault(),sendMessage())}
+            placeholder={isDead?`${petName}已經離開了…`:`跟${petName}說話…`}
+            disabled={isDead||isLoading}
+            style={{flex:1,padding:"11px 15px",border:"2.5px solid #5D3A1A",borderRadius:"14px",background:isDead?"#F0F0F0":"#FFFDF5",fontFamily:"'Caveat',cursive",fontSize:"16px",color:"#3D2B1F",outline:"none",boxShadow:"3px 3px 0 #5D3A1A"}}/>
+          <button onClick={sendMessage} disabled={isDead||isLoading||!inputText.trim()}
+            style={{padding:"11px 16px",borderRadius:"14px",border:"2.5px solid #5D3A1A",background:(isDead||!inputText.trim())?"#E0E0E0":"#FFB347",cursor:(isDead||!inputText.trim())?"not-allowed":"pointer",fontFamily:"'Caveat',cursive",fontSize:"17px",boxShadow:"3px 3px 0 #5D3A1A",fontWeight:"700"}}>
+            送出
+          </button>
+        </div>
+
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <span style={{fontFamily:"'Caveat',cursive",fontSize:"13px",color:"#A0856A"}}>{actionLog}</span>
+          <button onClick={handleReset} style={{padding:"5px 12px",borderRadius:"10px",border:"1.5px solid #C4956A",background:"transparent",cursor:"pointer",fontFamily:"'Caveat',cursive",fontSize:"12px",color:"#A0856A"}}>
+            🔄 重新開始
+          </button>
+        </div>
+      </div>
+
+      {/* Death overlay */}
+      {showDeath && (
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100,animation:"fadeIn .5s ease"}}>
+          <div style={{background:"#FFFDF5",borderRadius:"28px",border:"3px solid #5D3A1A",boxShadow:"6px 6px 0 #5D3A1A",padding:"36px 32px",textAlign:"center",maxWidth:"340px"}}>
+            <div style={{fontSize:"60px",marginBottom:"12px"}}>😢</div>
+            <h2 style={{fontFamily:"'Caveat',cursive",fontSize:"28px",color:"#5D3A1A",marginBottom:"8px"}}>{petName}離開了…</h2>
+            <p style={{fontFamily:"'Caveat',cursive",fontSize:"16px",color:"#A0856A",marginBottom:"24px"}}>
+              牠陪伴了你 {daysAlive} 天。<br/>希望下一隻寶貝更長壽 💕
+            </p>
+            <button onClick={handleReset}
+              style={{width:"100%",padding:"14px",borderRadius:"16px",border:"2.5px solid #5D3A1A",background:"#FFB347",cursor:"pointer",fontFamily:"'Caveat',cursive",fontSize:"20px",fontWeight:"700",color:"#3D2B1F",boxShadow:"3px 3px 0 #5D3A1A"}}>
+              重新養一隻 🥚
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Root ───────────────────────────────────────────────────────────────────
+export default function App() {
+  const [petName, setPetName] = useState(null);
+  const [key, setKey]         = useState(0);
+
+  const handleReset = () => { setPetName(null); setKey(k=>k+1); };
+
+  return (
+    <>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Nunito:wght@400;600;700&display=swap');
+        @keyframes petBounce{0%,100%{transform:translateY(0) scale(1)}30%{transform:translateY(-18px) scale(1.05)}60%{transform:translateY(-8px) scale(1.02)}}
+        @keyframes petFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+        @keyframes dotPulse{0%,100%{opacity:.3}50%{opacity:1}}
+        @keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes bgFloat{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+        *{box-sizing:border-box;margin:0;padding:0}
+        ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:#F5E6C8;border-radius:10px}::-webkit-scrollbar-thumb{background:#C4956A;border-radius:10px}
+      `}</style>
+      {!petName
+        ? <NameEntry key={key} onStart={setPetName}/>
+        : <Game key={petName+key} petName={petName} onReset={handleReset}/>}
+    </>
+  );
+}
